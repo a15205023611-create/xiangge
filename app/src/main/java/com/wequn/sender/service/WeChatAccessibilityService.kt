@@ -251,7 +251,10 @@ class WeChatAccessibilityService : AccessibilityService() {
                 }
 
                 when (outcome.status) {
-                    SendRecordStatus.SUCCESS, SendRecordStatus.DRY_RUN -> successCount++
+                    SendRecordStatus.SUCCESS,
+                    SendRecordStatus.DRY_RUN,
+                    SendRecordStatus.SHARED_IMAGES,
+                    SendRecordStatus.SHARED_TEXT -> successCount++
                     SendRecordStatus.SKIPPED -> skippedCount++
                     SendRecordStatus.FAILED -> failedCount++
                 }
@@ -376,7 +379,10 @@ class WeChatAccessibilityService : AccessibilityService() {
             }
 
             when (outcome.status) {
-                SendRecordStatus.SUCCESS, SendRecordStatus.DRY_RUN -> successCount++
+                SendRecordStatus.SUCCESS,
+                SendRecordStatus.DRY_RUN,
+                SendRecordStatus.SHARED_IMAGES,
+                SendRecordStatus.SHARED_TEXT -> successCount++
                 SendRecordStatus.SKIPPED -> skippedCount++
                 SendRecordStatus.FAILED -> failedCount++
             }
