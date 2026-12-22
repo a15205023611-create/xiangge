@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -142,7 +141,6 @@ fun TemplatesScreen(
         TemplateEditorDialog(
             initial = draft,
             sendOrder = state.config.sendOrder,
-            replacePlaceholder = state.config.replaceGroupPlaceholder,
             viewModel = viewModel,
             onDismiss = { editingTemplate = null },
             onSave = { saved ->
@@ -309,7 +307,6 @@ private fun ThumbnailMiniSlot(path: String?, label: String) {
 private fun TemplateEditorDialog(
     initial: AdTemplate,
     sendOrder: com.wequn.sender.data.model.SendOrder,
-    replacePlaceholder: Boolean,
     viewModel: MainViewModel,
     onDismiss: () -> Unit,
     onSave: (AdTemplate) -> Unit
@@ -447,26 +444,16 @@ private fun TemplateEditorDialog(
 
                     // Ad Text
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "广告文案",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            AssistChip(
-                                onClick = { text += "{群名}" },
-                                label = { Text("+ 插入{群名}") }
-                            )
-                        }
+                        Text(
+                            text = "广告文案（转发图片时会自动复制到剪贴板）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
 
                         OutlinedTextField(
                             value = text,
                             onValueChange = { text = it },
-                            placeholder = { Text("输入要群发的文字内容，支持换行与 emoji；输入 {群名} 可在发送时自动替换为当前群名") },
+                            placeholder = { Text("输入要群发的文字内容，支持多行与 emoji；唤起微信后在「给朋友留言」直接粘贴即可一起发送") },
                             minLines = 4,
                             maxLines = 8,
                             modifier = Modifier.fillMaxWidth()
@@ -481,8 +468,7 @@ private fun TemplateEditorDialog(
                     // Live Preview
                     WeChatPreviewCard(
                         template = liveDraft,
-                        sendOrder = sendOrder,
-                        replaceGroupPlaceholder = replacePlaceholder
+                        sendOrder = sendOrder
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))

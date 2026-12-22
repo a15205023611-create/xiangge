@@ -22,57 +22,36 @@ data class AdTemplate(
 
     fun hasAnyContent(): Boolean = text.isNotBlank() || imagePaths().isNotEmpty()
 
-    fun renderTextForGroup(groupName: String, replacePlaceholder: Boolean): String {
-        val raw = text.trim()
-        if (!replacePlaceholder) return raw
-        return raw.replace("{群名}", groupName)
-    }
+    fun previewText(): String = text.trim()
 }
 
 @Serializable
 data class GroupTarget(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val enabled: Boolean = true,
+    /** In v2.0 checklist mode, enabled == true means already sent in current campaign. */
+    val enabled: Boolean = false,
     val note: String = ""
 )
 
 @Serializable
-enum class TargetSourceMode(val displayName: String, val subtitle: String) {
-    ALL_SAVED_GROUPS(
-        displayName = "通讯录 → 群聊（全部微信群）",
-        subtitle = "自动打开微信「通讯录 → 群聊」，逐个发送列表里的所有微信群"
-    ),
-    CUSTOM_GROUP_LIST(
-        displayName = "指定群名列表（搜索发送）",
-        subtitle = "仅向下方手动添加并勾选的微信群搜索发送"
-    )
-}
-
-@Serializable
 enum class SendOrder(val displayName: String) {
-    TEXT_FIRST("先发文字，再发图片"),
-    IMAGES_FIRST("先发图片，再发文字")
+    IMAGES_FIRST("先发 2 张图 + 留言文案（推荐）"),
+    TEXT_FIRST("先发文字，再发 2 张图")
 }
 
 @Serializable
 data class SendConfig(
-    val targetMode: TargetSourceMode = TargetSourceMode.ALL_SAVED_GROUPS,
-    val excludedGroupNames: List<String> = emptyList(),
-    val maxGroupsPerRun: Int = 0, // 0 = no limit (send to all groups)
-    val sendOrder: SendOrder = SendOrder.TEXT_FIRST,
-    val groupIntervalSeconds: Int = 8,
-    val randomJitterSeconds: Int = 3,
-    val stepDelayMs: Long = 1300L,
-    val replaceGroupPlaceholder: Boolean = true,
-    val dryRunPreview: Boolean = false,
-    val sendOriginalImage: Boolean = false
+    val sendOrder: SendOrder = SendOrder.IMAGES_FIRST,
+    val autoStartFloatingBar: Boolean = false
 )
 
 @Serializable
 enum class SendRecordStatus(val label: String) {
+    SHARED_IMAGES("已转发图片"),
+    SHARED_TEXT("已转发文字"),
     SUCCESS("已发送"),
-    DRY_RUN("演练完成"),
+    DRY_RUN("演练"),
     SKIPPED("已跳过"),
     FAILED("失败")
 }

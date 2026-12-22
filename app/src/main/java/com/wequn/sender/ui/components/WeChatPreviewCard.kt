@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,12 +36,10 @@ import java.io.File
 @Composable
 fun WeChatPreviewCard(
     template: AdTemplate,
-    sendOrder: SendOrder,
-    replaceGroupPlaceholder: Boolean,
-    sampleGroupName: String = "VIP客户福利群",
+    sendOrder: SendOrder = SendOrder.IMAGES_FIRST,
     modifier: Modifier = Modifier
 ) {
-    val renderedText = template.renderTextForGroup(sampleGroupName, replaceGroupPlaceholder)
+    val renderedText = template.previewText()
     val images = template.imagePaths()
 
     Column(
@@ -54,7 +51,7 @@ fun WeChatPreviewCard(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "微信群聊发送效果预览 · $sampleGroupName",
+            text = "微信群聊发送效果预览",
             style = MaterialTheme.typography.labelMedium,
             color = Color(0xFF666666),
             fontWeight = FontWeight.Medium

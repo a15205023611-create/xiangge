@@ -81,7 +81,7 @@ class AppDataRepository(
 
     private fun defaultTemplate(): AdTemplate = AdTemplate(
         name = "周末活动推广示例",
-        text = "【{群名}专属福利】限时优惠来袭！\n详情请看上方/下方2张海报图片，欢迎私聊咨询~"
+        text = "【群友专属福利】限时优惠来袭！\n详情请看上方 2 张海报图片，欢迎私聊咨询~"
     )
 
     @Synchronized
@@ -167,26 +167,26 @@ class AppDataRepository(
             val existingNames = current.groups.map { it.name }.toSet()
             val newTargets = parsedNames
                 .filterNot { it in existingNames }
-                .map { GroupTarget(name = it) }
+                .map { GroupTarget(name = it, enabled = false) }
             addedCount = newTargets.size
             current.copy(groups = current.groups + newTargets)
         }
         return addedCount
     }
 
-    fun toggleGroupEnabled(groupId: String, enabled: Boolean) {
+    fun toggleGroupMarked(groupId: String, marked: Boolean) {
         updateState { current ->
             current.copy(
                 groups = current.groups.map {
-                    if (it.id == groupId) it.copy(enabled = enabled) else it
+                    if (it.id == groupId) it.copy(enabled = marked) else it
                 }
             )
         }
     }
 
-    fun setAllGroupsEnabled(enabled: Boolean) {
+    fun setAllGroupsMarked(marked: Boolean) {
         updateState { current ->
-            current.copy(groups = current.groups.map { it.copy(enabled = enabled) })
+            current.copy(groups = current.groups.map { it.copy(enabled = marked) })
         }
     }
 
@@ -198,39 +198,6 @@ class AppDataRepository(
 
     fun clearAllGroups() {
         updateState { current -> current.copy(groups = emptyList()) }
-    }
-
-    fun addExcludedGroupsFromText(rawText: String): Int {
-        val parsed = parseGroupNames(rawText)
-        if (parsed.isEmpty()) return 0
-        var added = 0
-        updateState { current ->
-            val existing = current.config.excludedGroupNames.toSet()
-            val toAdd = parsed.filterNot { it in existing }
-            added = toAdd.size
-            current.copy(
-                config = current.config.copy(
-                    excludedGroupNames = current.config.excludedGroupNames + toAdd
-                )
-            )
-        }
-        return added
-    }
-
-    fun removeExcludedGroup(groupName: String) {
-        updateState { current ->
-            current.copy(
-                config = current.config.copy(
-                    excludedGroupNames = current.config.excludedGroupNames.filterNot { it == groupName }
-                )
-            )
-        }
-    }
-
-    fun clearExcludedGroups() {
-        updateState { current ->
-            current.copy(config = current.config.copy(excludedGroupNames = emptyList()))
-        }
     }
 
     fun updateConfig(transform: SendConfig.() -> SendConfig) {
