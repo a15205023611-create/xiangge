@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">微群助手</string>
+    <string name="accessibility_service_label">微群助手 · 群发无障碍服务</string>
+    <string name="accessibility_service_description">用于按您配置的群名和广告模板，在微信中辅助搜索目标群并发送定制的文字与2张图片。您可随时通过悬浮窗暂停或停止任务。</string>
+</resources>
