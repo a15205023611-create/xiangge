@@ -1,8 +1,10 @@
 package com.wequn.sender.engine
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import com.wequn.sender.data.media.GalleryImageExporter
 import com.wequn.sender.data.model.AdTemplate
 import com.wequn.sender.data.model.GroupTarget
 import com.wequn.sender.data.model.SendConfig
@@ -28,7 +30,8 @@ enum class TaskPhase(val label: String) {
 data class TaskRequest(
     val template: AdTemplate,
     val groups: List<GroupTarget>,
-    val config: SendConfig
+    val config: SendConfig,
+    val preExportedBatch: GalleryImageExporter.ExportedBatch? = null
 )
 
 data class TaskRunState(
@@ -86,7 +89,9 @@ class TaskController(
     fun startTask(
         template: AdTemplate,
         groups: List<GroupTarget>,
-        config: SendConfig
+        config: SendConfig,
+        preExportedBatch: GalleryImageExporter.ExportedBatch? = null,
+        launcherActivity: Activity? = null
     ): Result<Unit> {
         if (!template.hasAnyContent()) {
             return Result.failure(IllegalArgumentException("广告模板内容为空，请至少填写文案或选择图片"))
@@ -116,7 +121,8 @@ class TaskController(
         val request = TaskRequest(
             template = template,
             groups = enabledGroups,
-            config = config
+            config = config,
+            preExportedBatch = preExportedBatch
         )
         activeRequest = request
 
@@ -127,11 +133,13 @@ class TaskController(
             totalCount = if (config.targetMode == TargetSourceMode.CUSTOM_GROUP_LIST) enabledGroups.size else 0,
             currentIndex = 0,
             currentGroupName = enabledGroups.firstOrNull()?.name.orEmpty(),
-            statusDetail = "正在准备图片并启动微信...",
+            statusDetail = "正在打开微信...",
             isDryRun = config.dryRunPreview
         )
 
         startFloatingOverlay()
+        // Launch WeChat immediately from foreground Activity so Android 10-15 / ColorOS BAL allows it!
+        launchWeChat(launcherActivity)
         service.executeTask(request)
         return Result.success(Unit)
     }
@@ -207,14 +215,18 @@ class TaskController(
         stopFloatingOverlay()
     }
 
-    fun launchWeChat(): Boolean {
+    fun launchWeChat(launcherActivity: Activity? = null): Boolean {
         val launchIntent = appContext.packageManager
             .getLaunchIntentForPackage(WECHAT_PACKAGE)
             ?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             } ?: return false
         return runCatching {
-            appContext.startActivity(launchIntent)
+            if (launcherActivity != null && !launcherActivity.isFinishing) {
+                launcherActivity.startActivity(launchIntent)
+            } else {
+                appContext.startActivity(launchIntent)
+            }
             true
         }.getOrDefault(false)
     }

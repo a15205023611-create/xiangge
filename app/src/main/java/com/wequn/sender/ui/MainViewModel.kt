@@ -1,10 +1,12 @@
 package com.wequn.sender.ui
 
+import android.app.Activity
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wequn.sender.WeQunApp
+import com.wequn.sender.data.media.GalleryImageExporter
 import com.wequn.sender.data.model.AdTemplate
 import com.wequn.sender.data.model.AppPersistedState
 import com.wequn.sender.data.model.SendConfig
@@ -40,6 +42,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _isPreparingMedia = MutableStateFlow(false)
+    val isPreparingMedia: StateFlow<Boolean> = _isPreparingMedia.asStateFlow()
 
     init {
         refreshPermissions()
@@ -176,7 +181,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showToast("已仅勾选 $matched 个失败群，可直接点击开始重试")
     }
 
-    fun startSending() {
+    fun startSending(launcherActivity: Activity?) {
+        if (_isPreparingMedia.value) return
         refreshPermissions()
         val state = persistedState.value
         val template = state.templates.firstOrNull { it.id == state.selectedTemplateId }
@@ -185,13 +191,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("请先创建一个广告模板")
             return
         }
-        val result = taskController.startTask(
-            template = template,
-            groups = state.groups,
-            config = state.config
-        )
-        result.onFailure { err ->
-            showToast(err.message ?: "启动群发失败")
+        if (!template.hasAnyContent()) {
+            showToast("广告模板内容为空，请至少填写文案或选择图片")
+            return
+        }
+        if (!permissions.value.accessibilityEnabled) {
+            showToast("请先在系统设置中开启「微群助手」无障碍服务")
+            return
+        }
+
+        viewModelScope.launch {
+            _isPreparingMedia.value = true
+            try {
+                val imagePaths = template.imagePaths()
+                val exportedBatch = if (imagePaths.isNotEmpty()) {
+                    showToast("正在同步 ${imagePaths.size} 张图片到相册...")
+                    val batch = GalleryImageExporter.exportForWeChatPicker(getApplication(), imagePaths)
+                    if (batch.count == 0) {
+                        showToast("导出广告图片到相册失败，请检查存储权限或重新选图")
+                        return@launch
+                    }
+                    batch
+                } else {
+                    null
+                }
+
+                val result = taskController.startTask(
+                    template = template,
+                    groups = state.groups,
+                    config = state.config,
+                    preExportedBatch = exportedBatch,
+                    launcherActivity = launcherActivity
+                )
+                result.onFailure { err ->
+                    showToast(err.message ?: "启动群发失败")
+                }
+            } finally {
+                _isPreparingMedia.value = false
+            }
         }
     }
 

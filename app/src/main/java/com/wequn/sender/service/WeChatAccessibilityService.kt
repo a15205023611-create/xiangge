@@ -67,10 +67,10 @@ class WeChatAccessibilityService : AccessibilityService() {
         val controller = WeQunApp.instance.taskController
 
         runningJob = serviceScope.launch {
-            var exportedBatch: GalleryImageExporter.ExportedBatch? = null
+            var exportedBatch: GalleryImageExporter.ExportedBatch? = request.preExportedBatch
             try {
                 val imagePaths = request.template.imagePaths()
-                if (imagePaths.isNotEmpty()) {
+                if (imagePaths.isNotEmpty() && exportedBatch == null) {
                     controller.updateProgress {
                         copy(statusDetail = "正在将 ${imagePaths.size} 张广告图同步至系统相册顶部...")
                     }
@@ -82,23 +82,29 @@ class WeChatAccessibilityService : AccessibilityService() {
                         controller.markError("导出广告图片到相册失败，请检查存储权限或重新选图")
                         return@launch
                     }
-                    // Give MediaStore time to index the exported photos
-                    delay(1000L)
+                    delay(800L)
                 }
 
                 controller.updateProgress {
                     copy(
                         phase = TaskPhase.RUNNING,
-                        statusDetail = "正在启动微信..."
+                        statusDetail = "等待微信进入前台..."
                     )
                 }
 
-                if (!controller.launchWeChat()) {
+                if (!controller.isWeChatInstalled()) {
                     controller.markError("未检测到微信客户端，请确认已安装微信")
                     return@launch
                 }
 
-                delay(request.config.stepDelayMs + 1400L)
+                // Wait for WeChat to appear in foreground (with manual tap fallback if OEM blocks auto-launch)
+                if (!waitForWeChatForeground(timeoutMs = 60_000L)) {
+                    controller.markError("等待打开微信超时（请手动点开微信后重新开始）")
+                    return@launch
+                }
+
+                // Wait briefly for WeChat UI tree to finish rendering
+                delay(request.config.stepDelayMs + 500L)
 
                 val imageCount = exportedBatch?.count ?: 0
                 when (request.config.targetMode) {
@@ -401,17 +407,31 @@ class WeChatAccessibilityService : AccessibilityService() {
         screenWidth: Int,
         screenHeight: Int
     ): Boolean {
-        if (WeChatNodeFinder.isOnSavedGroupChatsPage(currentRoot(), screenWidth, screenHeight)) {
+        if (!waitForWeChatForeground(timeoutMs = 60_000L)) {
+            return false
+        }
+
+        val initialRoot = currentRoot()
+        if (WeChatNodeFinder.isOnSavedGroupChatsPage(initialRoot, screenWidth, screenHeight)) {
             return true
         }
 
-        val controller = WeQunApp.instance.taskController
+        // Fast path: already on Contacts tab with "群聊" row visible
+        WeChatNodeFinder.findContactsGroupChatsEntry(initialRoot, screenHeight)?.let { entry ->
+            updateStep("点击进入「群聊」列表...")
+            WeChatNodeFinder.clickNodeOrAncestor(this, entry)
+            delay(stepDelay + 400L)
+            if (waitForCondition(timeoutMs = 5000L) {
+                    WeChatNodeFinder.isOnSavedGroupChatsPage(it, screenWidth, screenHeight)
+                }
+            ) {
+                return true
+            }
+        }
 
-        // Step 1: Return to WeChat main screen
-        updateStep("返回微信主界面...")
-        if (!returnToWeChatHome(stepDelay, screenHeight)) {
-            controller.launchWeChat()
-            delay(stepDelay + 900L)
+        // Step 1: Return to WeChat main screen ONLY if not already seeing bottom "通讯录" tab
+        if (WeChatNodeFinder.findContactsTab(currentRoot(), screenHeight) == null) {
+            updateStep("返回微信主界面...")
             if (!returnToWeChatHome(stepDelay, screenHeight)) {
                 return false
             }
@@ -427,7 +447,7 @@ class WeChatAccessibilityService : AccessibilityService() {
 
         // Step 3: Find and tap "群聊" row (scroll up to top if Contacts was scrolled down)
         updateStep("查找通讯录顶部的「群聊」入口...")
-        var groupEntry = waitForNode(timeoutMs = 3000L) {
+        var groupEntry = waitForNode(timeoutMs = 3500L) {
             WeChatNodeFinder.findContactsGroupChatsEntry(it, screenHeight)
         }
         var scrollTopRetries = 0
@@ -465,8 +485,12 @@ class WeChatAccessibilityService : AccessibilityService() {
         screenWidth: Int,
         screenHeight: Int
     ): Boolean {
+        if (!waitForWeChatForeground(timeoutMs = 30_000L)) return false
         repeat(4) {
             checkInterrupted()
+            if (!WeChatNodeFinder.isWeChatForeground(this)) {
+                return navigateToSavedGroupChatsPage(stepDelay, screenWidth, screenHeight)
+            }
             val root = currentRoot()
             if (WeChatNodeFinder.isOnSavedGroupChatsPage(root, screenWidth, screenHeight)) {
                 return true
@@ -785,14 +809,53 @@ class WeChatAccessibilityService : AccessibilityService() {
         }
     }
 
-    private suspend fun returnToWeChatHome(stepDelay: Long, screenHeight: Int): Boolean {
-        repeat(6) {
+    private suspend fun waitForWeChatForeground(timeoutMs: Long): Boolean {
+        val controller = WeQunApp.instance.taskController
+        val start = System.currentTimeMillis()
+        var promptedManual = false
+        var retriedLaunch = false
+
+        while (System.currentTimeMillis() - start < timeoutMs) {
             checkInterrupted()
+            if (WeChatNodeFinder.isWeChatForeground(this)) {
+                val root = currentRoot()
+                if (root != null && WeChatNodeFinder.collectAllNodes(root).size >= 4) {
+                    return true
+                }
+            } else {
+                val elapsed = System.currentTimeMillis() - start
+                if (elapsed > 2000L && !retriedLaunch) {
+                    retriedLaunch = true
+                    controller.launchWeChat()
+                } else if (elapsed > 3500L && !promptedManual) {
+                    promptedManual = true
+                    updateStep("请手动点击打开「微信」，进入微信后将自动继续！")
+                }
+            }
+            delay(400L)
+        }
+        return WeChatNodeFinder.isWeChatForeground(this)
+    }
+
+    private suspend fun returnToWeChatHome(stepDelay: Long, screenHeight: Int): Boolean {
+        if (!waitForWeChatForeground(timeoutMs = 60_000L)) {
+            return false
+        }
+        // Wait briefly for WeChat UI to settle before considering BACK
+        if (waitForCondition(timeoutMs = 2500L) { WeChatNodeFinder.isOnWeChatHome(it, screenHeight) }) {
+            return true
+        }
+        repeat(5) {
+            checkInterrupted()
+            // CRITICAL: Never press BACK if WeChat is NOT in foreground (prevents backing out to desktop)
+            if (!WeChatNodeFinder.isWeChatForeground(this)) {
+                if (!waitForWeChatForeground(timeoutMs = 30_000L)) return false
+            }
             if (WeChatNodeFinder.isOnWeChatHome(currentRoot(), screenHeight)) {
                 return true
             }
             performGlobalAction(GLOBAL_ACTION_BACK)
-            delay(stepDelay.coerceAtMost(900L))
+            delay(stepDelay.coerceAtMost(1000L))
         }
         return WeChatNodeFinder.isOnWeChatHome(currentRoot(), screenHeight)
     }

@@ -1,9 +1,11 @@
 package com.wequn.sender.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,6 +99,7 @@ fun SendScreen(
     val isAllSavedGroupsMode = state.config.targetMode == TargetSourceMode.ALL_SAVED_GROUPS
     val enabledGroupsCount = state.groups.count { it.enabled }
     val latestDiagnostic by viewModel.latestDiagnostic.collectAsState()
+    val isPreparingMedia by viewModel.isPreparingMedia.collectAsState()
     var showDiagnosticDialog by remember { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -391,7 +394,8 @@ fun SendScreen(
         item {
             if (!runState.isActive) {
                 Button(
-                    onClick = { viewModel.startSending() },
+                    onClick = { viewModel.startSending(context.findActivity()) },
+                    enabled = !isPreparingMedia,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -401,6 +405,8 @@ fun SendScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = when {
+                            isPreparingMedia ->
+                                "正在同步广告图片，马上打开微信..."
                             isAllSavedGroupsMode && state.config.dryRunPreview ->
                                 "开始演练「通讯录→群聊」全部微信群"
                             isAllSavedGroupsMode ->
@@ -730,4 +736,10 @@ private fun LogEntryRow(entry: SendLogEntry) {
             )
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

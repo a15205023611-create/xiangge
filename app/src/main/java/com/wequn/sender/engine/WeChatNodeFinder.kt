@@ -80,9 +80,19 @@ object WeChatNodeFinder {
         return result
     }
 
+    fun isWeChatForeground(service: AccessibilityService): Boolean {
+        val activePkg = service.rootInActiveWindow?.packageName?.toString()
+        if (activePkg == WECHAT_PACKAGE) return true
+        val appWindows = runCatching { service.windows }.getOrNull().orEmpty()
+        return appWindows.any { w ->
+            w.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                runCatching { w.root?.packageName?.toString() == WECHAT_PACKAGE }.getOrDefault(false)
+        }
+    }
+
     fun isOnWeChatHome(root: AccessibilityNodeInfo?, screenHeight: Int): Boolean {
         val nodes = collectAllNodes(root)
-        val bottomThreshold = (screenHeight * 0.78f).toInt()
+        val bottomThreshold = (screenHeight * 0.72f).toInt()
         val bottomTexts = nodes
             .filter { nodeBounds(it).top >= bottomThreshold }
             .flatMap { listOf(nodeText(it), nodeDesc(it)) }
@@ -96,7 +106,7 @@ object WeChatNodeFinder {
 
     fun findContactsTab(root: AccessibilityNodeInfo?, screenHeight: Int): AccessibilityNodeInfo? {
         val nodes = collectAllNodes(root)
-        val bottomThreshold = (screenHeight * 0.78f).toInt()
+        val bottomThreshold = (screenHeight * 0.72f).toInt()
         return nodes.firstOrNull { node ->
             val bounds = nodeBounds(node)
             bounds.top >= bottomThreshold &&
