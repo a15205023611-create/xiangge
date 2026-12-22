@@ -125,7 +125,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showToast("已清空群列表")
     }
 
-    fun updateConfig(transform: (SendConfig) -> SendConfig) {
+    fun updateConfig(transform: SendConfig.() -> SendConfig) {
         repository.updateConfig(transform)
     }
 

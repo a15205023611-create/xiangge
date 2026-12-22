@@ -200,8 +200,8 @@ class AppDataRepository(
         updateState { current -> current.copy(groups = emptyList()) }
     }
 
-    fun updateConfig(transform: (SendConfig) -> SendConfig) {
-        updateState { current -> current.copy(config = transform(current.config)) }
+    fun updateConfig(transform: SendConfig.() -> SendConfig) {
+        updateState { current -> current.copy(config = current.config.transform()) }
     }
 
     fun appendLog(entry: SendLogEntry) {
