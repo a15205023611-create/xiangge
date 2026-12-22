@@ -159,12 +159,24 @@ class FloatingControlService : Service() {
             WeQunApp.instance.taskController.requestSkipCurrentGroup()
         }
 
+        val btnDiag = createPillButton("诊断", "#0F766E") {
+            val dump = WeQunApp.instance.taskController.captureWeChatDiagnostic()
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("wechat_diag", dump))
+            android.widget.Toast.makeText(
+                applicationContext,
+                "已抓取当前微信页面节点并复制到剪贴板",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+
         val btnStop = createPillButton("停止", "#DC2626") {
             WeQunApp.instance.taskController.stopTask("用户点击悬浮窗停止任务")
         }
 
-        buttonRow.addView(btnPause, weightedButtonParams(endMarginDp = 6))
-        buttonRow.addView(btnSkip, weightedButtonParams(endMarginDp = 6))
+        buttonRow.addView(btnPause, weightedButtonParams(endMarginDp = 5))
+        buttonRow.addView(btnSkip, weightedButtonParams(endMarginDp = 5))
+        buttonRow.addView(btnDiag, weightedButtonParams(endMarginDp = 5))
         buttonRow.addView(btnStop, weightedButtonParams(endMarginDp = 0))
 
         container.addView(title)
@@ -179,7 +191,7 @@ class FloatingControlService : Service() {
         }
 
         val params = WindowManager.LayoutParams(
-            dp(250),
+            dp(278),
             WindowManager.LayoutParams.WRAP_CONTENT,
             overlayType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -234,8 +246,8 @@ class FloatingControlService : Service() {
 
     private fun updateOverlay(state: TaskRunState) {
         val dryRunTag = if (state.isDryRun) "[演练] " else ""
-        val progress = if (state.totalCount > 0) {
-            "${state.currentIndex}/${state.totalCount}"
+        val progress = if (state.isActive || state.currentIndex > 0) {
+            state.progressLabel()
         } else {
             state.phase.label
         }
@@ -316,7 +328,7 @@ class FloatingControlService : Service() {
         )
 
         val pauseLabel = if (state.phase == TaskPhase.PAUSED) "继续" else "暂停"
-        val title = "微群助手：${state.phase.label} (${state.currentIndex}/${state.totalCount})"
+        val title = "微群助手：${state.phase.label} (${state.progressLabel()})"
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_notify)

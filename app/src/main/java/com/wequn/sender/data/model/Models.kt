@@ -38,6 +38,18 @@ data class GroupTarget(
 )
 
 @Serializable
+enum class TargetSourceMode(val displayName: String, val subtitle: String) {
+    ALL_SAVED_GROUPS(
+        displayName = "通讯录 → 群聊（全部微信群）",
+        subtitle = "自动打开微信「通讯录 → 群聊」，逐个发送列表里的所有微信群"
+    ),
+    CUSTOM_GROUP_LIST(
+        displayName = "指定群名列表（搜索发送）",
+        subtitle = "仅向下方手动添加并勾选的微信群搜索发送"
+    )
+}
+
+@Serializable
 enum class SendOrder(val displayName: String) {
     TEXT_FIRST("先发文字，再发图片"),
     IMAGES_FIRST("先发图片，再发文字")
@@ -45,10 +57,13 @@ enum class SendOrder(val displayName: String) {
 
 @Serializable
 data class SendConfig(
+    val targetMode: TargetSourceMode = TargetSourceMode.ALL_SAVED_GROUPS,
+    val excludedGroupNames: List<String> = emptyList(),
+    val maxGroupsPerRun: Int = 0, // 0 = no limit (send to all groups)
     val sendOrder: SendOrder = SendOrder.TEXT_FIRST,
     val groupIntervalSeconds: Int = 8,
     val randomJitterSeconds: Int = 3,
-    val stepDelayMs: Long = 1200L,
+    val stepDelayMs: Long = 1300L,
     val replaceGroupPlaceholder: Boolean = true,
     val dryRunPreview: Boolean = false,
     val sendOriginalImage: Boolean = false

@@ -200,6 +200,39 @@ class AppDataRepository(
         updateState { current -> current.copy(groups = emptyList()) }
     }
 
+    fun addExcludedGroupsFromText(rawText: String): Int {
+        val parsed = parseGroupNames(rawText)
+        if (parsed.isEmpty()) return 0
+        var added = 0
+        updateState { current ->
+            val existing = current.config.excludedGroupNames.toSet()
+            val toAdd = parsed.filterNot { it in existing }
+            added = toAdd.size
+            current.copy(
+                config = current.config.copy(
+                    excludedGroupNames = current.config.excludedGroupNames + toAdd
+                )
+            )
+        }
+        return added
+    }
+
+    fun removeExcludedGroup(groupName: String) {
+        updateState { current ->
+            current.copy(
+                config = current.config.copy(
+                    excludedGroupNames = current.config.excludedGroupNames.filterNot { it == groupName }
+                )
+            )
+        }
+    }
+
+    fun clearExcludedGroups() {
+        updateState { current ->
+            current.copy(config = current.config.copy(excludedGroupNames = emptyList()))
+        }
+    }
+
     fun updateConfig(transform: SendConfig.() -> SendConfig) {
         updateState { current -> current.copy(config = current.config.transform()) }
     }

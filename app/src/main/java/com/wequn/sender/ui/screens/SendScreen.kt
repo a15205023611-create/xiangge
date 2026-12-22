@@ -1,7 +1,11 @@
 package com.wequn.sender.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -23,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Pause
@@ -30,6 +35,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,7 +52,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,6 +67,7 @@ import com.wequn.sender.data.model.AppPersistedState
 import com.wequn.sender.data.model.SendLogEntry
 import com.wequn.sender.data.model.SendOrder
 import com.wequn.sender.data.model.SendRecordStatus
+import com.wequn.sender.data.model.TargetSourceMode
 import com.wequn.sender.engine.TaskPhase
 import com.wequn.sender.engine.TaskRunState
 import com.wequn.sender.ui.MainViewModel
@@ -83,7 +94,10 @@ fun SendScreen(
     val context = LocalContext.current
     val selectedTemplate = state.templates.firstOrNull { it.id == state.selectedTemplateId }
         ?: state.templates.firstOrNull()
+    val isAllSavedGroupsMode = state.config.targetMode == TargetSourceMode.ALL_SAVED_GROUPS
     val enabledGroupsCount = state.groups.count { it.enabled }
+    val latestDiagnostic by viewModel.latestDiagnostic.collectAsState()
+    var showDiagnosticDialog by remember { mutableStateOf(false) }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -240,12 +254,23 @@ fun SendScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("目标微信群", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        Text(
-                            text = "已勾选 $enabledGroupsCount 个群",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (enabledGroupsCount > 0) WeChatGreen else DangerRed
-                        )
+                        if (isAllSavedGroupsMode) {
+                            val capText = if (state.config.maxGroupsPerRun > 0) "，上限 ${state.config.maxGroupsPerRun} 群" else ""
+                            val exText = if (state.config.excludedGroupNames.isNotEmpty()) "，排除 ${state.config.excludedGroupNames.size} 个" else ""
+                            Text(
+                                text = "通讯录→群聊 全部微信群$capText$exText",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WeChatGreen
+                            )
+                        } else {
+                            Text(
+                                text = "已勾选 $enabledGroupsCount 个指定群",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (enabledGroupsCount > 0) WeChatGreen else DangerRed
+                            )
+                        }
                     }
 
                     if (selectedTemplate != null) {
@@ -375,10 +400,15 @@ fun SendScreen(
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (state.config.dryRunPreview) {
-                            "开始演练测试（$enabledGroupsCount 个群）"
-                        } else {
-                            "一键开始微信群发（$enabledGroupsCount 个群）"
+                        text = when {
+                            isAllSavedGroupsMode && state.config.dryRunPreview ->
+                                "开始演练「通讯录→群聊」全部微信群"
+                            isAllSavedGroupsMode ->
+                                "一键群发「通讯录→群聊」全部微信群"
+                            state.config.dryRunPreview ->
+                                "开始演练测试（$enabledGroupsCount 个群）"
+                            else ->
+                                "一键开始微信群发（$enabledGroupsCount 个群）"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
@@ -457,7 +487,14 @@ fun SendScreen(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                if (state.logs.any { it.status == SendRecordStatus.FAILED }) {
+                if (!latestDiagnostic.isNullOrBlank()) {
+                    TextButton(onClick = { showDiagnosticDialog = true }) {
+                        Icon(Icons.Default.BugReport, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text("诊断日志")
+                    }
+                }
+                if (!isAllSavedGroupsMode && state.logs.any { it.status == SendRecordStatus.FAILED }) {
                     TextButton(onClick = { viewModel.selectOnlyFailedGroupsFromLogs() }) {
                         Text("仅勾失败群")
                     }
@@ -485,6 +522,36 @@ fun SendScreen(
             }
         }
     }
+
+    if (showDiagnosticDialog && !latestDiagnostic.isNullOrBlank()) {
+        AlertDialog(
+            onDismissRequest = { showDiagnosticDialog = false },
+            title = { Text("微信页面节点诊断结果") },
+            text = {
+                Text(
+                    text = latestDiagnostic.orEmpty().take(2000),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("wechat_diag", latestDiagnostic))
+                        Toast.makeText(context, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
+                        showDiagnosticDialog = false
+                    }
+                ) {
+                    Text("复制全部")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiagnosticDialog = false }) {
+                    Text("关闭")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -511,7 +578,7 @@ private fun TaskProgressCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "${if (runState.isDryRun) "[演练] " else ""}${runState.phase.label} · ${runState.currentIndex}/${runState.totalCount}",
+                    text = "${if (runState.isDryRun) "[演练] " else ""}${runState.phase.label} · ${runState.progressLabel()}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF065F46),
@@ -527,11 +594,18 @@ private fun TaskProgressCard(
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth(),
-                color = WeChatGreen
-            )
+            if (runState.totalCount > 0) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = WeChatGreen
+                )
+            } else if (runState.isActive) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = WeChatGreen
+                )
+            }
 
             Text(
                 text = runState.statusDetail,

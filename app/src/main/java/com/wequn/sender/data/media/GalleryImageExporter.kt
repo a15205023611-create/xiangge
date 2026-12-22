@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -40,14 +41,17 @@ object GalleryImageExporter {
         cleanupPreviousExports(context)
 
         val resolver = context.contentResolver
-        val baseTimeMs = System.currentTimeMillis()
         val exportedUris = mutableListOf<Uri>()
 
         // WeChat sorts gallery newest-first (left to right in top row).
-        // Insert image2 first (older by 2s) and image1 second (newer) so image1 appears #1 and image2 appears #2.
+        // Insert image2 first, wait 1.1s so filesystem mtime & MediaStore DATE_MODIFIED strictly increase,
+        // then insert image1 so image1 appears #1 and image2 appears #2 reliably on Android 10-15.
         val orderedForInsertion = existingFiles.reversed()
         orderedForInsertion.forEachIndexed { index, file ->
-            val timestampMs = baseTimeMs + (index * 2000L)
+            if (index > 0) {
+                delay(1100L)
+            }
+            val timestampMs = System.currentTimeMillis()
             val timestampSec = timestampMs / 1000L
             val mimeType = detectMimeType(file)
             val extension = when (mimeType) {

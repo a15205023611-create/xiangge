@@ -4,6 +4,7 @@ import com.wequn.sender.data.model.AdTemplate
 import com.wequn.sender.data.model.SendLogEntry
 import com.wequn.sender.data.model.SendOrder
 import com.wequn.sender.data.model.SendRecordStatus
+import com.wequn.sender.data.model.TargetSourceMode
 import com.wequn.sender.data.repository.AppDataRepository
 import com.wequn.sender.engine.WeChatNodeFinder
 import org.junit.Assert.assertEquals
@@ -132,5 +133,37 @@ class AppCoreLogicTest {
             listOf("row1_col1", "row1_col2", "row1_col3", "row2_col1"),
             sorted.map { it.name }
         )
+    }
+
+    @Test
+    fun defaultTargetMode_isAllSavedGroups_andExcludedGroupsPersist() {
+        val dir = tempFolder.newFolder("wequn_excluded")
+        val repo1 = AppDataRepository(dir)
+        assertEquals(TargetSourceMode.ALL_SAVED_GROUPS, repo1.state.value.config.targetMode)
+
+        val added = repo1.addExcludedGroupsFromText("相亲相爱一家人\n公司工作群, 相亲相爱一家人")
+        assertEquals(2, added)
+
+        val repo2 = AppDataRepository(dir)
+        assertEquals(listOf("相亲相爱一家人", "公司工作群"), repo2.state.value.config.excludedGroupNames)
+
+        repo2.removeExcludedGroup("公司工作群")
+        assertEquals(listOf("相亲相爱一家人"), repo2.state.value.config.excludedGroupNames)
+    }
+
+    @Test
+    fun ignoredGroupListLabel_filtersSystemHeadersAndFootersOnly() {
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel(""))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("群聊"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("搜索"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("18个群聊"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("共 25 个群聊"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("A"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("(42)"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("保存到通讯录的群聊"))
+
+        assertFalse(WeChatNodeFinder.isIgnoredGroupListLabel("VIP客户福利1群"))
+        assertFalse(WeChatNodeFinder.isIgnoredGroupListLabel("2026新品团购群"))
+        assertFalse(WeChatNodeFinder.isIgnoredGroupListLabel("测试群"))
     }
 }

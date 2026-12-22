@@ -33,6 +33,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val persistedState: StateFlow<AppPersistedState> = repository.state
     val taskRunState: StateFlow<TaskRunState> = taskController.runState
     val accessibilityConnected: StateFlow<Boolean> = taskController.accessibilityConnected
+    val latestDiagnostic: StateFlow<String?> = taskController.latestDiagnostic
 
     private val _permissions = MutableStateFlow(PermissionStatus())
     val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
@@ -123,6 +124,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearAllGroups() {
         repository.clearAllGroups()
         showToast("已清空群列表")
+    }
+
+    fun addExcludedGroupsFromText(raw: String) {
+        val added = repository.addExcludedGroupsFromText(raw)
+        if (added > 0) {
+            showToast("已添加 $added 个排除群关键词")
+        } else {
+            showToast("未发现新的有效排除群名")
+        }
+    }
+
+    fun removeExcludedGroup(name: String) {
+        repository.removeExcludedGroup(name)
+    }
+
+    fun clearExcludedGroups() {
+        repository.clearExcludedGroups()
+        showToast("已清空排除名单")
+    }
+
+    fun clearDiagnostic() {
+        taskController.clearDiagnostic()
     }
 
     fun updateConfig(transform: SendConfig.() -> SendConfig) {

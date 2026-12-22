@@ -6,6 +6,7 @@ import android.os.Build
 import com.wequn.sender.data.model.AdTemplate
 import com.wequn.sender.data.model.GroupTarget
 import com.wequn.sender.data.model.SendConfig
+import com.wequn.sender.data.model.TargetSourceMode
 import com.wequn.sender.data.repository.AppDataRepository
 import com.wequn.sender.service.FloatingControlService
 import com.wequn.sender.service.WeChatAccessibilityService
@@ -33,7 +34,8 @@ data class TaskRequest(
 data class TaskRunState(
     val phase: TaskPhase = TaskPhase.IDLE,
     val templateName: String = "",
-    val totalCount: Int = 0,
+    val targetMode: TargetSourceMode = TargetSourceMode.ALL_SAVED_GROUPS,
+    val totalCount: Int = 0, // 0 means dynamic discovery (ALL_SAVED_GROUPS)
     val currentIndex: Int = 0,
     val successCount: Int = 0,
     val failedCount: Int = 0,
@@ -44,6 +46,14 @@ data class TaskRunState(
 ) {
     val isActive: Boolean
         get() = phase == TaskPhase.PREPARING || phase == TaskPhase.RUNNING || phase == TaskPhase.PAUSED
+
+    fun progressLabel(): String {
+        return if (totalCount > 0) {
+            "$currentIndex/$totalCount"
+        } else {
+            "已处理 $currentIndex 群"
+        }
+    }
 }
 
 class TaskController(
@@ -55,6 +65,9 @@ class TaskController(
 
     private val _accessibilityConnected = MutableStateFlow(false)
     val accessibilityConnected: StateFlow<Boolean> = _accessibilityConnected.asStateFlow()
+
+    private val _latestDiagnostic = MutableStateFlow<String?>(null)
+    val latestDiagnostic: StateFlow<String?> = _latestDiagnostic.asStateFlow()
 
     val isPausedFlag = AtomicBoolean(false)
     val stopRequestedFlag = AtomicBoolean(false)
@@ -78,10 +91,17 @@ class TaskController(
         if (!template.hasAnyContent()) {
             return Result.failure(IllegalArgumentException("广告模板内容为空，请至少填写文案或选择图片"))
         }
-        val enabledGroups = groups.filter { it.enabled && it.name.isNotBlank() }
-        if (enabledGroups.isEmpty()) {
-            return Result.failure(IllegalArgumentException("请至少勾选一个目标微信群"))
+
+        val enabledGroups = if (config.targetMode == TargetSourceMode.CUSTOM_GROUP_LIST) {
+            val list = groups.filter { it.enabled && it.name.isNotBlank() }
+            if (list.isEmpty()) {
+                return Result.failure(IllegalArgumentException("请至少勾选一个目标微信群，或切换到「通讯录→群聊（全部微信群）」模式"))
+            }
+            list
+        } else {
+            emptyList()
         }
+
         val service = WeChatAccessibilityService.currentInstance()
             ?: return Result.failure(IllegalStateException("请先在系统设置中开启「微群助手」无障碍服务"))
 
@@ -103,9 +123,10 @@ class TaskController(
         _runState.value = TaskRunState(
             phase = TaskPhase.PREPARING,
             templateName = template.name,
-            totalCount = enabledGroups.size,
+            targetMode = config.targetMode,
+            totalCount = if (config.targetMode == TargetSourceMode.CUSTOM_GROUP_LIST) enabledGroups.size else 0,
             currentIndex = 0,
-            currentGroupName = enabledGroups.first().name,
+            currentGroupName = enabledGroups.firstOrNull()?.name.orEmpty(),
             statusDetail = "正在准备图片并启动微信...",
             isDryRun = config.dryRunPreview
         )
@@ -113,6 +134,18 @@ class TaskController(
         startFloatingOverlay()
         service.executeTask(request)
         return Result.success(Unit)
+    }
+
+    fun captureWeChatDiagnostic(): String {
+        val service = WeChatAccessibilityService.currentInstance()
+        val snapshot = service?.dumpCurrentScreen()
+            ?: "无障碍服务尚未连接，请先在系统设置中开启「微群助手」无障碍服务"
+        _latestDiagnostic.value = snapshot
+        return snapshot
+    }
+
+    fun clearDiagnostic() {
+        _latestDiagnostic.value = null
     }
 
     fun togglePause() {
@@ -135,7 +168,7 @@ class TaskController(
         updateProgress {
             copy(
                 phase = TaskPhase.RUNNING,
-                statusDetail = "正在跳过当前群：${currentGroupName}"
+                statusDetail = "正在跳过当前群：$currentGroupName"
             )
         }
     }
