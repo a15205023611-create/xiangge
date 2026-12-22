@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -55,9 +55,9 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class MainTab(val label: String, val icon: ImageVector) {
-    SEND("一键转发", Icons.AutoMirrored.Filled.Send),
+    SEND("开始群发", Icons.AutoMirrored.Filled.Send),
     TEMPLATES("广告模板", Icons.Default.Campaign),
-    GROUPS("发群清单", Icons.Default.Checklist)
+    GROUPS("目标群聊", Icons.Default.Groups)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,7 +66,8 @@ private fun WeQunRootApp(viewModel: MainViewModel = viewModel()) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
 
     val persistedState by viewModel.persistedState.collectAsState()
-    val envStatus by viewModel.envStatus.collectAsState()
+    val runState by viewModel.taskRunState.collectAsState()
+    val permissions by viewModel.permissions.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -74,7 +75,7 @@ private fun WeQunRootApp(viewModel: MainViewModel = viewModel()) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshEnvStatus()
+                viewModel.refreshPermissions()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -124,7 +125,8 @@ private fun WeQunRootApp(viewModel: MainViewModel = viewModel()) {
             when (MainTab.entries[selectedTabIndex]) {
                 MainTab.SEND -> SendScreen(
                     state = persistedState,
-                    envStatus = envStatus,
+                    runState = runState,
+                    permissions = permissions,
                     viewModel = viewModel
                 )
 

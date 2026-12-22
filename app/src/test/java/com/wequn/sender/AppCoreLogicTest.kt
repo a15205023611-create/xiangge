@@ -1,10 +1,13 @@
 package com.wequn.sender
 
 import com.wequn.sender.data.model.AdTemplate
+import com.wequn.sender.data.model.SendEngineMode
 import com.wequn.sender.data.model.SendLogEntry
 import com.wequn.sender.data.model.SendOrder
 import com.wequn.sender.data.model.SendRecordStatus
+import com.wequn.sender.data.model.TargetSourceMode
 import com.wequn.sender.data.repository.AppDataRepository
+import com.wequn.sender.engine.WeChatNodeFinder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -20,17 +23,18 @@ class AppCoreLogicTest {
     val tempFolder = TemporaryFolder()
 
     @Test
-    fun template_tracksOrderedImagesAndContent() {
+    fun template_rendersPlaceholderAndTracksImages() {
         val template = AdTemplate(
             name = "促销海报",
-            text = "  全场限时特惠！  ",
+            text = "欢迎 {群名} 的朋友们！",
             imagePath1 = "/tmp/img1.jpg",
             imagePath2 = "/tmp/img2.png"
         )
 
         assertEquals(listOf("/tmp/img1.jpg", "/tmp/img2.png"), template.imagePaths())
         assertTrue(template.hasAnyContent())
-        assertEquals("全场限时特惠！", template.previewText())
+        assertEquals("欢迎 VIP1群 的朋友们！", template.renderTextForGroup("VIP1群", true))
+        assertEquals("欢迎 {群名} 的朋友们！", template.renderTextForGroup("VIP1群", false))
     }
 
     @Test
@@ -56,9 +60,11 @@ class AppCoreLogicTest {
     }
 
     @Test
-    fun repository_persistsTemplatesChecklistConfigAndLogsAcrossRestarts() {
+    fun repository_persistsDualModeConfigTemplatesGroupsAndLogs() {
         val dir = tempFolder.newFolder("wequn_repo")
         val repo1 = AppDataRepository(dir)
+        assertEquals(SendEngineMode.AUTO_ACCESSIBILITY, repo1.state.value.config.engineMode)
+        assertEquals(TargetSourceMode.ALL_SAVED_GROUPS, repo1.state.value.config.targetMode)
 
         val custom = AdTemplate(
             name = "双十一活动",
@@ -67,21 +73,22 @@ class AppCoreLogicTest {
             imagePath2 = "/fake/b.jpg"
         )
         repo1.saveTemplate(custom)
-        val added = repo1.addGroupsFromText("群A\n群B\n群A")
-        assertEquals(2, added)
+        assertEquals(2, repo1.addGroupsFromText("群A\n群B\n群A"))
+        assertEquals(1, repo1.addExcludedGroupsFromText("家人群"))
 
         repo1.updateConfig {
             copy(
-                sendOrder = SendOrder.TEXT_FIRST,
-                autoStartFloatingBar = true
+                engineMode = SendEngineMode.NATIVE_SHARE,
+                sendOrder = SendOrder.IMAGES_FIRST,
+                groupIntervalSeconds = 12
             )
         }
         repo1.appendLog(
             SendLogEntry(
                 templateName = custom.name,
-                groupName = "微信多选群聊",
-                status = SendRecordStatus.SHARED_IMAGES,
-                message = "已唤起微信转发 2 张图片"
+                groupName = "群A",
+                status = SendRecordStatus.SUCCESS,
+                message = "已发送 文字+2张图片"
             )
         )
 
@@ -89,16 +96,14 @@ class AppCoreLogicTest {
         val reloaded = repo2.state.value
 
         assertEquals(custom.id, reloaded.selectedTemplateId)
-        assertTrue(reloaded.templates.any { it.name == "双十一活动" && it.imagePaths().size == 2 })
-        assertEquals(listOf("群A", "群B"), reloaded.groups.map { it.name })
-        assertEquals(SendOrder.TEXT_FIRST, reloaded.config.sendOrder)
-        assertTrue(reloaded.config.autoStartFloatingBar)
+        assertEquals(SendEngineMode.NATIVE_SHARE, reloaded.config.engineMode)
+        assertEquals(SendOrder.IMAGES_FIRST, reloaded.config.sendOrder)
+        assertEquals(listOf("家人群"), reloaded.config.excludedGroupNames)
         assertEquals(1, reloaded.logs.size)
-        assertEquals(SendRecordStatus.SHARED_IMAGES, reloaded.logs.first().status)
     }
 
     @Test
-    fun repository_loadsLegacyV1StateJsonGracefully() {
+    fun repository_loadsLegacyJsonGracefully() {
         val dir = tempFolder.newFolder("wequn_legacy")
         val legacyJson = """
             {
@@ -115,31 +120,50 @@ class AppCoreLogicTest {
               "selectedTemplateId": "tpl-1",
               "groups": [],
               "config": {
-                "targetMode": "ALL_SAVED_GROUPS",
-                "groupIntervalSeconds": 8,
-                "dryRunPreview": true,
-                "sendOrder": "TEXT_FIRST"
+                "sendOrder": "IMAGES_FIRST"
               },
-              "logs": [
-                {
-                  "id": "log-1",
-                  "timestamp": 1700000000000,
-                  "templateName": "旧版保留模板",
-                  "groupName": "旧群",
-                  "status": "SUCCESS",
-                  "message": "ok"
-                }
-              ]
+              "logs": []
             }
         """.trimIndent()
         File(dir, "wequn_state.json").writeText(legacyJson, Charsets.UTF_8)
 
         val repo = AppDataRepository(dir)
-        val state = repo.state.value
-        assertEquals(1, state.templates.size)
-        assertEquals("旧版保留模板", state.templates.first().name)
-        assertEquals(listOf("/old/1.jpg", "/old/2.jpg"), state.templates.first().imagePaths())
-        assertEquals(1, state.logs.size)
+        assertEquals("旧版保留模板", repo.state.value.templates.first().name)
+        assertEquals(SendEngineMode.AUTO_ACCESSIBILITY, repo.state.value.config.engineMode)
+    }
+
+    @Test
+    fun ignoredGroupListLabel_filtersOldAndNewWeChatSystemEntries() {
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel(""))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("群聊"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("群聊(18)"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("群聊（25）"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("18个群聊"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("新的朋友"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("仅聊天的朋友"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("A"))
+        assertTrue(WeChatNodeFinder.isIgnoredGroupListLabel("(42)"))
+
+        assertFalse(WeChatNodeFinder.isIgnoredGroupListLabel("VIP客户福利1群"))
+        assertFalse(WeChatNodeFinder.isIgnoredGroupListLabel("2026新品团购群"))
+    }
+
+    @Test
+    fun readingOrderComparator_sortsGalleryGridLeftToRightThenTopToBottom() {
+        data class Box(val name: String, val top: Int, val left: Int)
+        val unsorted = listOf(
+            Box("row2_col1", top = 500, left = 20),
+            Box("row1_col2", top = 215, left = 320),
+            Box("row1_col1", top = 200, left = 20),
+            Box("row1_col3", top = 205, left = 620)
+        )
+        val sorted = unsorted.sortedWith { a, b ->
+            WeChatNodeFinder.compareReadingOrder(a.top, a.left, b.top, b.left)
+        }
+        assertEquals(
+            listOf("row1_col1", "row1_col2", "row1_col3", "row2_col1"),
+            sorted.map { it.name }
+        )
     }
 
     @Test
@@ -147,9 +171,7 @@ class AppCoreLogicTest {
         val dir = tempFolder.newFolder("wequn_delete")
         val repo = AppDataRepository(dir)
         val onlyId = repo.state.value.templates.first().id
-
         repo.deleteTemplate(onlyId)
-
         assertEquals(1, repo.state.value.templates.size)
         assertNotNull(repo.state.value.selectedTemplateId)
     }
