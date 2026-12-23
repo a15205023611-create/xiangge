@@ -106,10 +106,23 @@ data class SendLogEntry(
 )
 
 @Serializable
+data class SendCheckpoint(
+    val templateId: String? = null,
+    val templateName: String = "",
+    val targetMode: TargetSourceMode = TargetSourceMode.ALL_SAVED_GROUPS,
+    val sentGroupNames: List<String> = emptyList(),
+    val lastGroupName: String = "",
+    val updatedAt: Long = 0L
+) {
+    fun hasProgress(): Boolean = sentGroupNames.isNotEmpty()
+}
+
+@Serializable
 data class AppPersistedState(
     val templates: List<AdTemplate> = emptyList(),
     val selectedTemplateId: String? = null,
     val groups: List<GroupTarget> = emptyList(),
     val config: SendConfig = SendConfig(),
-    val logs: List<SendLogEntry> = emptyList()
+    val logs: List<SendLogEntry> = emptyList(),
+    val checkpoint: SendCheckpoint = SendCheckpoint()
 )

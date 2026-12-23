@@ -175,4 +175,29 @@ class AppCoreLogicTest {
         assertEquals(1, repo.state.value.templates.size)
         assertNotNull(repo.state.value.selectedTemplateId)
     }
+
+    @Test
+    fun repository_persistsAndClearsSendCheckpoint() {
+        val dir = tempFolder.newFolder("wequn_checkpoint")
+        val repo1 = AppDataRepository(dir)
+        assertFalse(repo1.state.value.checkpoint.hasProgress())
+
+        repo1.recordGroupInCheckpoint("tpl-1", "促销模板", TargetSourceMode.ALL_SAVED_GROUPS, "群1")
+        repo1.recordGroupInCheckpoint("tpl-1", "促销模板", TargetSourceMode.ALL_SAVED_GROUPS, "群2")
+        repo1.recordGroupInCheckpoint("tpl-1", "促销模板", TargetSourceMode.ALL_SAVED_GROUPS, "群1")
+
+        // Reload from disk to simulate app/process restart after interruption
+        val repo2 = AppDataRepository(dir)
+        val cp = repo2.state.value.checkpoint
+        assertTrue(cp.hasProgress())
+        assertEquals(listOf("群1", "群2"), cp.sentGroupNames)
+        assertEquals("群1", cp.lastGroupName)
+        assertEquals("促销模板", cp.templateName)
+
+        // Clearing checkpoint after completing a full cycle
+        repo2.clearCheckpoint()
+        val repo3 = AppDataRepository(dir)
+        assertFalse(repo3.state.value.checkpoint.hasProgress())
+        assertTrue(repo3.state.value.checkpoint.sentGroupNames.isEmpty())
+    }
 }

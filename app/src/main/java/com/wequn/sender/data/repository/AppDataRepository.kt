@@ -5,8 +5,10 @@ import android.net.Uri
 import com.wequn.sender.data.model.AdTemplate
 import com.wequn.sender.data.model.AppPersistedState
 import com.wequn.sender.data.model.GroupTarget
+import com.wequn.sender.data.model.SendCheckpoint
 import com.wequn.sender.data.model.SendConfig
 import com.wequn.sender.data.model.SendLogEntry
+import com.wequn.sender.data.model.TargetSourceMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -246,6 +248,38 @@ class AppDataRepository(
 
     fun clearLogs() {
         updateState { current -> current.copy(logs = emptyList()) }
+    }
+
+    fun recordGroupInCheckpoint(
+        templateId: String,
+        templateName: String,
+        targetMode: TargetSourceMode,
+        groupName: String
+    ) {
+        val trimmed = groupName.trim()
+        if (trimmed.isEmpty()) return
+        updateState { current ->
+            val prev = current.checkpoint
+            val nextList = if (trimmed in prev.sentGroupNames) {
+                prev.sentGroupNames
+            } else {
+                prev.sentGroupNames + trimmed
+            }
+            current.copy(
+                checkpoint = SendCheckpoint(
+                    templateId = templateId,
+                    templateName = templateName,
+                    targetMode = targetMode,
+                    sentGroupNames = nextList,
+                    lastGroupName = trimmed,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun clearCheckpoint() {
+        updateState { current -> current.copy(checkpoint = SendCheckpoint()) }
     }
 
     suspend fun importImageFromUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {

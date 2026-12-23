@@ -386,34 +386,91 @@ fun SendScreen(
                 }
             }
 
-            item {
-                if (!runState.isActive) {
-                    Button(
-                        onClick = { viewModel.startAutoSending(context.findActivity()) },
-                        enabled = !isPreparingMedia,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp),
-                        shape = RoundedCornerShape(14.dp)
+            if (state.checkpoint.hasProgress() && !runState.isActive) {
+                item {
+                    Surface(
+                        color = Color(0xFFEFF6FF),
+                        border = BorderStroke(1.dp, Color(0xFF93C5FD)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                isPreparingMedia ->
-                                    "正在同步广告图片，马上打开微信..."
-                                isAllSavedGroupsMode && state.config.dryRunPreview ->
-                                    "开始演练「通讯录→群聊」全部微信群"
-                                isAllSavedGroupsMode ->
-                                    "一键自动群发「通讯录→群聊」全部微信群"
-                                state.config.dryRunPreview ->
-                                    "开始演练测试（$enabledGroupsCount 个群）"
-                                else ->
-                                    "一键开始微信群发（$enabledGroupsCount 个群）"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "断点续发已就绪（本轮已发 ${state.checkpoint.sentGroupNames.size} 群）",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1E3A8A),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { viewModel.clearCheckpoint() }) {
+                                    Text("重置进度", color = DangerRed)
+                                }
+                            }
+                            Text(
+                                text = "上次停在：「${state.checkpoint.lastGroupName}」（模板：${state.checkpoint.templateName}）\n点击下方绿色按钮将自动跳过已发群并接着往下发，直到循环完一遍全部微信群后自动结束并清零进度。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF1E40AF)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                val hasCheckpoint = state.checkpoint.hasProgress()
+                val sentInCheckpoint = state.checkpoint.sentGroupNames.size
+                if (!runState.isActive) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { viewModel.startAutoSending(context.findActivity(), resumeFromCheckpoint = true) },
+                            enabled = !isPreparingMedia,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    isPreparingMedia ->
+                                        "正在同步广告图片，马上打开微信..."
+                                    hasCheckpoint && state.config.dryRunPreview ->
+                                        "继续演练（跳过已发 $sentInCheckpoint 群，接着往下）"
+                                    hasCheckpoint ->
+                                        "接着上次继续群发（跳过已发 $sentInCheckpoint 群）"
+                                    isAllSavedGroupsMode && state.config.dryRunPreview ->
+                                        "开始演练「通讯录→群聊」全部微信群"
+                                    isAllSavedGroupsMode ->
+                                        "一键自动群发「通讯录→群聊」全部微信群"
+                                    state.config.dryRunPreview ->
+                                        "开始演练测试（$enabledGroupsCount 个群）"
+                                    else ->
+                                        "一键开始微信群发（$enabledGroupsCount 个群）"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (hasCheckpoint) {
+                            OutlinedButton(
+                                onClick = { viewModel.startAutoSending(context.findActivity(), resumeFromCheckpoint = false) },
+                                enabled = !isPreparingMedia,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("忽略断点，从第 1 个群重新开始整轮群发")
+                            }
+                        }
                     }
                 } else {
                     Row(

@@ -137,8 +137,10 @@ class WeChatAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Mode 1: Navigate to 微信 → 通讯录 → 群聊 and iterate through EVERY saved WeChat group
-     * with automatic scrolling, deduplication, and exclusion-list filtering.
+     * Mode 1: Navigate to 微信 → 通讯录 → 群聊 and iterate through EVERY saved WeChat group once.
+     * - Persists a checkpoint after every completed group so interrupted runs resume right where they left off.
+     * - Scrolls continuously past already-sent pages until the true bottom of the group list is reached,
+     *   then clears the checkpoint automatically after completing one full cycle of all groups.
      */
     private suspend fun executeAllSavedGroupsMode(
         request: TaskRequest,
@@ -159,38 +161,62 @@ class WeChatAccessibilityService : AccessibilityService() {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .toSet()
-        val visitedGroups = LinkedHashSet<String>()
 
-        var processedCount = 0
+        val priorSentNames = if (request.resumeFromCheckpoint) {
+            repo.state.value.checkpoint.sentGroupNames
+        } else {
+            emptyList()
+        }
+        val visitedGroups = LinkedHashSet<String>(priorSentNames)
+
+        var totalHandledCount = priorSentNames.size
+        var processedThisRun = 0
         var successCount = 0
         var failedCount = 0
         var skippedCount = 0
-        var consecutiveEmptyScrolls = 0
+        var consecutiveStuckScrolls = 0
+        var totalScrollsInSeek = 0
+        var reachedTrueBottom = false
+        var emptyPageRetries = 0
 
         while (!controller.stopRequestedFlag.get()) {
             awaitIfPaused()
             if (controller.stopRequestedFlag.get()) break
 
-            if (config.maxGroupsPerRun > 0 && processedCount >= config.maxGroupsPerRun) {
+            if (config.maxGroupsPerRun > 0 && processedThisRun >= config.maxGroupsPerRun) {
                 break
             }
 
             if (!ensureOnSavedGroupChatsPage(stepDelay, w, h)) {
-                controller.markError("中途未能返回「通讯录 → 群聊」列表，已暂停继续")
+                controller.markError("中途未能返回「通讯录 → 群聊」列表，断点已保存，下次可继续发送")
                 return
             }
 
             val visibleGroups = WeChatNodeFinder.extractVisibleGroupItems(currentRoot(), w, h)
+            if (visibleGroups.isEmpty() && emptyPageRetries < 3) {
+                emptyPageRetries++
+                delay(800L)
+                continue
+            }
+            emptyPageRetries = 0
+
             val nextItem = visibleGroups.firstOrNull { it.name !in visitedGroups }
 
             if (nextItem != null) {
-                consecutiveEmptyScrolls = 0
+                consecutiveStuckScrolls = 0
+                totalScrollsInSeek = 0
                 val groupName = nextItem.name
                 visitedGroups.add(groupName)
 
                 // Check exclusion list first
                 if (excludedSet.any { ex -> groupName.equals(ex, ignoreCase = true) || groupName.contains(ex, ignoreCase = true) }) {
                     skippedCount++
+                    repo.recordGroupInCheckpoint(
+                        templateId = request.template.id,
+                        templateName = request.template.name,
+                        targetMode = config.targetMode,
+                        groupName = groupName
+                    )
                     repo.appendLog(
                         SendLogEntry(
                             templateName = request.template.name,
@@ -210,12 +236,13 @@ class WeChatAccessibilityService : AccessibilityService() {
                 }
 
                 controller.skipCurrentGroupFlag.set(false)
-                processedCount++
+                processedThisRun++
+                totalHandledCount++
                 controller.updateProgress {
                     copy(
-                        currentIndex = processedCount,
+                        currentIndex = totalHandledCount,
                         currentGroupName = groupName,
-                        statusDetail = "正在进入第 $processedCount 个群：$groupName"
+                        statusDetail = "正在进入第 $totalHandledCount 个群：$groupName"
                     )
                 }
 
@@ -254,8 +281,24 @@ class WeChatAccessibilityService : AccessibilityService() {
                     SendRecordStatus.SUCCESS,
                     SendRecordStatus.DRY_RUN,
                     SendRecordStatus.SHARED_IMAGES,
-                    SendRecordStatus.SHARED_TEXT -> successCount++
-                    SendRecordStatus.SKIPPED -> skippedCount++
+                    SendRecordStatus.SHARED_TEXT -> {
+                        successCount++
+                        repo.recordGroupInCheckpoint(
+                            templateId = request.template.id,
+                            templateName = request.template.name,
+                            targetMode = config.targetMode,
+                            groupName = groupName
+                        )
+                    }
+                    SendRecordStatus.SKIPPED -> {
+                        skippedCount++
+                        repo.recordGroupInCheckpoint(
+                            templateId = request.template.id,
+                            templateName = request.template.name,
+                            targetMode = config.targetMode,
+                            groupName = groupName
+                        )
+                    }
                     SendRecordStatus.FAILED -> failedCount++
                 }
 
@@ -282,32 +325,53 @@ class WeChatAccessibilityService : AccessibilityService() {
 
                 // Wait configured interval before next group
                 if (!controller.stopRequestedFlag.get() &&
-                    (config.maxGroupsPerRun <= 0 || processedCount < config.maxGroupsPerRun)
+                    (config.maxGroupsPerRun <= 0 || processedThisRun < config.maxGroupsPerRun)
                 ) {
                     waitIntervalSeconds(config)
                 }
             } else {
-                // Every visible group on screen has been handled: check footer or scroll down
-                val footerVisible = WeChatNodeFinder.isGroupListFooterVisible(currentRoot(), h)
-                if (footerVisible && consecutiveEmptyScrolls >= 1) {
-                    break
-                }
-                if (consecutiveEmptyScrolls >= 2) {
-                    break
+                // All currently visible groups have already been processed:
+                // Keep scrolling down until we genuinely reach the very bottom of the entire group list!
+                val footerVisibleBefore = WeChatNodeFinder.isGroupListFooterVisible(currentRoot(), h)
+                val beforeNames = visibleGroups.map { it.name }
+
+                if (processedThisRun == 0 && priorSentNames.isNotEmpty()) {
+                    updateStep("正在跳过已发群，定位上次断点（已跳过 ${priorSentNames.size} 群）...")
+                } else {
+                    updateStep("向下翻页检查更多微信群...")
                 }
 
-                updateStep("向下滚动「群聊」列表加载更多微信群...")
-                val beforeNames = visibleGroups.map { it.name }
-                scrollGroupListDown(w, h, stepDelay)
+                val scrollDelay = if (processedThisRun == 0 && priorSentNames.isNotEmpty()) {
+                    stepDelay.coerceAtMost(850L)
+                } else {
+                    stepDelay
+                }
+                scrollGroupListDown(w, h, scrollDelay)
+                totalScrollsInSeek++
+
                 val afterNames = WeChatNodeFinder.extractVisibleGroupItems(currentRoot(), w, h)
                     .map { it.name }
+                val footerVisibleAfter = WeChatNodeFinder.isGroupListFooterVisible(currentRoot(), h)
 
                 val hasUnvisitedAfterScroll = afterNames.any { it !in visitedGroups }
                 if (hasUnvisitedAfterScroll) {
-                    consecutiveEmptyScrolls = 0
+                    consecutiveStuckScrolls = 0
+                } else if (afterNames != beforeNames) {
+                    // The list actually moved down (still fast-forwarding past already-sent pages)
+                    consecutiveStuckScrolls = 0
+                    if (totalScrollsInSeek >= 250) {
+                        reachedTrueBottom = true
+                        break
+                    }
                 } else {
-                    consecutiveEmptyScrolls++
-                    if (beforeNames == afterNames && footerVisible) {
+                    // List did NOT move at all after scrolling down
+                    if (footerVisibleBefore || footerVisibleAfter) {
+                        reachedTrueBottom = true
+                        break
+                    }
+                    consecutiveStuckScrolls++
+                    if (consecutiveStuckScrolls >= 3) {
+                        reachedTrueBottom = true
                         break
                     }
                 }
@@ -315,17 +379,26 @@ class WeChatAccessibilityService : AccessibilityService() {
         }
 
         if (!controller.stopRequestedFlag.get()) {
-            val summary = if (processedCount == 0 && skippedCount == 0) {
-                "在「通讯录 → 群聊」中未识别到可发送的微信群（请确认群聊已开启「保存到通讯录」）"
+            if (reachedTrueBottom) {
+                repo.clearCheckpoint()
+                val summary = if (totalHandledCount == 0 && skippedCount == 0) {
+                    "在「通讯录 → 群聊」中未识别到可发送的微信群（请确认群聊已开启「保存到通讯录」）"
+                } else {
+                    "已循环完成全部微信群一轮群发（累计 $totalHandledCount 群；本次成功 $successCount，失败 $failedCount，跳过 $skippedCount），进度已自动重置"
+                }
+                controller.markCompleted(summary)
+            } else if (config.maxGroupsPerRun > 0 && processedThisRun >= config.maxGroupsPerRun) {
+                val summary = "已达本次上限（本次处理 $processedThisRun 群，累计已发 $totalHandledCount 群），断点已保存，下次可继续发剩余微信群"
+                controller.markCompleted(summary)
             } else {
-                "通讯录群聊遍历完成：共处理 $processedCount 群（成功 $successCount，失败 $failedCount，跳过 $skippedCount）"
+                val summary = "群发已暂停/结束（本次成功 $successCount，失败 $failedCount），断点已保存"
+                controller.markCompleted(summary)
             }
-            controller.markCompleted(summary)
         }
     }
 
     /**
-     * Mode 2: Search and send to a user-specified list of WeChat group names.
+     * Mode 2: Search and send to a user-specified list of WeChat group names (with checkpoint resume).
      */
     private suspend fun executeCustomGroupListMode(
         request: TaskRequest,
@@ -337,12 +410,26 @@ class WeChatAccessibilityService : AccessibilityService() {
         val stepDelay = config.stepDelayMs.coerceIn(600L, 4000L)
         val (w, h) = WeChatNodeFinder.screenSize(this)
 
+        val priorSentSet = if (request.resumeFromCheckpoint) {
+            repo.state.value.checkpoint.sentGroupNames.toSet()
+        } else {
+            emptySet()
+        }
+
         var successCount = 0
         var failedCount = 0
         var skippedCount = 0
+        var completedAll = true
 
         for ((idx, group) in request.groups.withIndex()) {
-            if (controller.stopRequestedFlag.get()) break
+            if (controller.stopRequestedFlag.get()) {
+                completedAll = false
+                break
+            }
+            if (group.name in priorSentSet) {
+                continue
+            }
+
             controller.skipCurrentGroupFlag.set(false)
 
             val humanIndex = idx + 1
@@ -355,7 +442,10 @@ class WeChatAccessibilityService : AccessibilityService() {
             }
 
             awaitIfPaused()
-            if (controller.stopRequestedFlag.get()) break
+            if (controller.stopRequestedFlag.get()) {
+                completedAll = false
+                break
+            }
 
             val outcome = try {
                 searchAndSendToSingleGroup(
@@ -382,8 +472,24 @@ class WeChatAccessibilityService : AccessibilityService() {
                 SendRecordStatus.SUCCESS,
                 SendRecordStatus.DRY_RUN,
                 SendRecordStatus.SHARED_IMAGES,
-                SendRecordStatus.SHARED_TEXT -> successCount++
-                SendRecordStatus.SKIPPED -> skippedCount++
+                SendRecordStatus.SHARED_TEXT -> {
+                    successCount++
+                    repo.recordGroupInCheckpoint(
+                        templateId = request.template.id,
+                        templateName = request.template.name,
+                        targetMode = config.targetMode,
+                        groupName = group.name
+                    )
+                }
+                SendRecordStatus.SKIPPED -> {
+                    skippedCount++
+                    repo.recordGroupInCheckpoint(
+                        templateId = request.template.id,
+                        templateName = request.template.name,
+                        targetMode = config.targetMode,
+                        groupName = group.name
+                    )
+                }
                 SendRecordStatus.FAILED -> failedCount++
             }
 
@@ -412,8 +518,9 @@ class WeChatAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (!controller.stopRequestedFlag.get()) {
-            val summary = "群发完成：成功 $successCount，失败 $failedCount，跳过 $skippedCount"
+        if (!controller.stopRequestedFlag.get() && completedAll) {
+            repo.clearCheckpoint()
+            val summary = "已完成全部指定群一轮群发：成功 $successCount，失败 $failedCount，跳过 $skippedCount"
             controller.markCompleted(summary)
         }
     }

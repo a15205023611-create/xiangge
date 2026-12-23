@@ -31,7 +31,8 @@ data class TaskRequest(
     val template: AdTemplate,
     val groups: List<GroupTarget>,
     val config: SendConfig,
-    val preExportedBatch: GalleryImageExporter.ExportedBatch? = null
+    val preExportedBatch: GalleryImageExporter.ExportedBatch? = null,
+    val resumeFromCheckpoint: Boolean = true
 )
 
 data class TaskRunState(
@@ -91,7 +92,8 @@ class TaskController(
         groups: List<GroupTarget>,
         config: SendConfig,
         preExportedBatch: GalleryImageExporter.ExportedBatch? = null,
-        launcherActivity: Activity? = null
+        launcherActivity: Activity? = null,
+        resumeFromCheckpoint: Boolean = true
     ): Result<Unit> {
         if (!template.hasAnyContent()) {
             return Result.failure(IllegalArgumentException("广告模板内容为空，请至少填写文案或选择图片"))
@@ -114,15 +116,27 @@ class TaskController(
             return Result.failure(IllegalStateException("当前已有群发任务正在执行"))
         }
 
+        if (!resumeFromCheckpoint) {
+            repository.clearCheckpoint()
+        }
+
         isPausedFlag.set(false)
         stopRequestedFlag.set(false)
         skipCurrentGroupFlag.set(false)
+
+        val checkpoint = repository.state.value.checkpoint
+        val initialCompleted = if (resumeFromCheckpoint && checkpoint.hasProgress()) {
+            checkpoint.sentGroupNames.size
+        } else {
+            0
+        }
 
         val request = TaskRequest(
             template = template,
             groups = enabledGroups,
             config = config,
-            preExportedBatch = preExportedBatch
+            preExportedBatch = preExportedBatch,
+            resumeFromCheckpoint = resumeFromCheckpoint
         )
         activeRequest = request
 
@@ -131,9 +145,13 @@ class TaskController(
             templateName = template.name,
             targetMode = config.targetMode,
             totalCount = if (config.targetMode == TargetSourceMode.CUSTOM_GROUP_LIST) enabledGroups.size else 0,
-            currentIndex = 0,
+            currentIndex = initialCompleted,
             currentGroupName = enabledGroups.firstOrNull()?.name.orEmpty(),
-            statusDetail = "正在打开微信...",
+            statusDetail = if (initialCompleted > 0) {
+                "正在打开微信（将跳过已发 $initialCompleted 群继续发送）..."
+            } else {
+                "正在打开微信..."
+            },
             isDryRun = config.dryRunPreview
         )
 

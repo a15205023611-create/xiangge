@@ -147,6 +147,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showToast("已清空发送记录")
     }
 
+    fun clearCheckpoint() {
+        repository.clearCheckpoint()
+        showToast("已重置群发进度，下次将从第 1 个群重新开始")
+    }
+
     fun selectOnlyFailedGroupsFromLogs() {
         val state = persistedState.value
         val failedNames = state.logs
@@ -168,7 +173,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Mode 1: Auto Accessibility Sending (for older WeChat 8.0.x builds) ---
 
-    fun startAutoSending(launcherActivity: Activity?) {
+    fun startAutoSending(
+        launcherActivity: Activity?,
+        resumeFromCheckpoint: Boolean = true
+    ) {
         if (_isPreparingMedia.value) return
         refreshPermissions()
         val state = persistedState.value
@@ -207,7 +215,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     groups = state.groups,
                     config = state.config,
                     preExportedBatch = exportedBatch,
-                    launcherActivity = launcherActivity
+                    launcherActivity = launcherActivity,
+                    resumeFromCheckpoint = resumeFromCheckpoint
                 )
                 result.onFailure { err ->
                     showToast(err.message ?: "启动群发失败")
